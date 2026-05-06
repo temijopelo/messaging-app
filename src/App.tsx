@@ -1,103 +1,100 @@
 // src/App.tsx
-//
-// Slim shell. Auth state lives in useAuth; page logic lives in each page component.
-// App.tsx handles only: layout, route switching, global banners.
-
+import { useEffect } from "react";
 import type { CSSProperties } from "react";
-import { useState } from "react";
-
 import { useAuth } from "./hooks/useAuth";
-import LockBadge from "./components/LockBadge";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Inbox from "./pages/Inbox";
 import Compose from "./pages/Compose";
-import { colors } from "./styles";
-
-type View = "login" | "register" | "inbox" | "compose";
-
-// ─── App ─────────────────────────────────────────────────────────────────────
+import LockBadge from "./components/LockBadge";
+import { useRouter } from "./hooks/useRouter";
 
 export default function App() {
   const { user, loading, error, status, login, register, logout, clearError } =
     useAuth();
+  const { view, navigate } = useRouter(!!user);
 
-  // Start at inbox if already logged in (session restored), otherwise login
-  const [view, setView] = useState<View>(() => (user ? "inbox" : "login"));
+  // Redirect on auth state change
+  useEffect(() => {
+    if (user && (view === "login" || view === "register")) {
+      navigate("inbox");
+    }
+    if (!user && view !== "login" && view !== "register") {
+      navigate("login");
+    }
+  }, [user]);
 
   async function handleLogin(username: string, password: string) {
     const ok = await login(username, password);
-    if (ok) setView("inbox");
-    console.log(username, password, "deets");
+    if (ok) navigate("inbox");
   }
 
   async function handleRegister(username: string, password: string) {
-    const ok = await register(username, username, password);
-    if (ok) setView("inbox");
+    const ok = await register(username, username, password); // displayName = username
+    if (ok) navigate("inbox");
   }
-
-  function handleLogout() {
-    logout();
-    setView("login");
-  }
-
-  // ── Render ────────────────────────────────────────────────────────────────
 
   return (
     <div style={styles.app}>
-      <Header
-        username={user?.username}
-        onLogout={handleLogout}
-        onCompose={() => setView("compose")}
-        onInbox={() => setView("inbox")}
-      />
+      {/* ── Header ── */}
+      <header style={styles.header}>
+        <div
+          style={styles.headerLeft}
+          onClick={() => user && navigate("inbox")}
+        >
+          <span style={styles.logoEmoji}>🔒</span>
+          <span style={styles.logoText}>WhisperBox</span>
+          <LockBadge size="sm" label="E2EE" />
+        </div>
+        {user && (
+          <div style={styles.headerRight}>
+            <span style={styles.username}>@{user.username}</span>
+            <button style={styles.navBtn} onClick={() => navigate("inbox")}>
+              Inbox
+            </button>
+            <button style={styles.navBtn} onClick={() => navigate("compose")}>
+              + Compose
+            </button>
+            <button style={styles.logoutBtn} onClick={logout}>
+              Sign out
+            </button>
+          </div>
+        )}
+      </header>
 
-      {/* Global error banner */}
+      {/* ── Banners ── */}
       {error && (
-        <div style={styles.errorBanner} role="alert">
+        <div style={styles.errorBanner}>
           <span>⚠ {error}</span>
-          <button
-            onClick={clearError}
-            style={styles.dismissBtn}
-            aria-label="Dismiss"
-          >
+          <button style={styles.dismissBtn} onClick={clearError}>
             ✕
           </button>
         </div>
       )}
+      {status && <div style={styles.statusBanner}>{status}</div>}
 
-      {/* Status / progress banner */}
-      {status && (
-        <div style={styles.statusBanner} role="status">
-          <span style={styles.statusDot} />
-          {status}
-        </div>
-      )}
-
+      {/* ── Pages ── */}
       <main style={styles.main}>
         {view === "login" && (
           <Login
             onSubmit={handleLogin}
-            onSwitch={() => setView("register")}
+            onSwitch={() => navigate("register")}
             loading={loading}
           />
         )}
-
         {view === "register" && (
           <Register
             onSubmit={handleRegister}
-            onSwitch={() => setView("login")}
+            onSwitch={() => navigate("login")}
             loading={loading}
           />
         )}
-
         {view === "inbox" && user && <Inbox user={user} />}
-
         {view === "compose" && user && (
           <Compose
             user={user}
-            onSent={() => setView("inbox")}
-            onCancel={() => setView("inbox")}
+            onSent={() => navigate("inbox")}
+            onCancel={() => navigate("inbox")}
           />
         )}
       </main>
@@ -105,52 +102,12 @@ export default function App() {
   );
 }
 
-// ─── Header ──────────────────────────────────────────────────────────────────
-
-interface HeaderProps {
-  username?: string;
-  onLogout: () => void;
-  onCompose: () => void;
-  onInbox: () => void;
-}
-
-function Header({ username, onLogout, onCompose, onInbox }: HeaderProps) {
-  return (
-    <header style={styles.header}>
-      <div
-        style={styles.headerLeft}
-        onClick={onInbox}
-        role="button"
-        tabIndex={0}
-      >
-        <span style={styles.logo}>🔒</span>
-        <span style={styles.logoText}>WhisperBox</span>
-        <LockBadge size="sm" animated label="E2EE" />
-      </div>
-
-      {username && (
-        <div style={styles.headerRight}>
-          <span style={styles.username}>@{username}</span>
-          <button style={styles.composeBtn} onClick={onCompose}>
-            + Compose
-          </button>
-          <button style={styles.logoutBtn} onClick={onLogout}>
-            Sign out
-          </button>
-        </div>
-      )}
-    </header>
-  );
-}
-
-// ─── Styles ───────────────────────────────────────────────────────────────────
-
 const styles: Record<string, CSSProperties> = {
   app: {
     minHeight: "100vh",
     fontFamily: '"Geist", "Inter", system-ui, sans-serif',
-    background: colors.bg,
-    color: colors.text,
+    background: "#0a0a0f",
+    color: "#e8e8f0",
   },
   header: {
     display: "flex",
@@ -158,7 +115,7 @@ const styles: Record<string, CSSProperties> = {
     justifyContent: "space-between",
     padding: "0 24px",
     height: 56,
-    borderBottom: `1px solid ${colors.border}`,
+    borderBottom: "1px solid rgba(255,255,255,0.08)",
     background: "rgba(10,10,20,0.95)",
     backdropFilter: "blur(12px)",
     position: "sticky",
@@ -171,32 +128,31 @@ const styles: Record<string, CSSProperties> = {
     gap: 8,
     cursor: "pointer",
   },
-  logo: { fontSize: 20 },
+  logoEmoji: { fontSize: 20 },
   logoText: {
     fontSize: 16,
     fontWeight: 600,
     letterSpacing: "-0.02em",
-    color: colors.text,
+    color: "#e8e8f0",
   },
-  headerRight: { display: "flex", alignItems: "center", gap: 12 },
-  username: { fontSize: 13, color: colors.textMuted },
-  composeBtn: {
+  headerRight: { display: "flex", alignItems: "center", gap: 10 },
+  username: { fontSize: 13, color: "#666" },
+  navBtn: {
     padding: "6px 14px",
     borderRadius: 8,
-    border: `1px solid ${colors.borderStrong}`,
-    background: colors.bgHover,
-    color: colors.text,
+    border: "1px solid rgba(255,255,255,0.12)",
+    background: "rgba(255,255,255,0.05)",
+    color: "#e8e8f0",
     fontSize: 13,
     cursor: "pointer",
-    fontWeight: 500,
     fontFamily: "inherit",
   },
   logoutBtn: {
     padding: "6px 12px",
     borderRadius: 8,
-    border: "1px solid transparent",
+    border: "none",
     background: "transparent",
-    color: colors.textDim,
+    color: "#555",
     fontSize: 13,
     cursor: "pointer",
     fontFamily: "inherit",
@@ -206,37 +162,25 @@ const styles: Record<string, CSSProperties> = {
     alignItems: "center",
     justifyContent: "space-between",
     padding: "10px 24px",
-    background: colors.redBg,
-    borderBottom: `1px solid ${colors.redBorder}`,
-    color: colors.red,
+    background: "rgba(220,50,50,0.15)",
+    borderBottom: "1px solid rgba(220,50,50,0.25)",
+    color: "#f87171",
     fontSize: 13,
   },
   dismissBtn: {
     background: "none",
     border: "none",
-    color: colors.red,
+    color: "#f87171",
     cursor: "pointer",
     fontSize: 16,
-    lineHeight: 1,
     fontFamily: "inherit",
   },
   statusBanner: {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
     padding: "8px 24px",
-    background: colors.greenBg,
-    borderBottom: `1px solid ${colors.greenBorder}`,
-    color: colors.green,
+    background: "rgba(34,197,130,0.1)",
+    borderBottom: "1px solid rgba(34,197,130,0.2)",
+    color: "#22c582",
     fontSize: 13,
-  },
-  statusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: "50%",
-    background: "#22c582",
-    flexShrink: 0,
-    animation: "wb-pulse 1.5s ease-in-out infinite",
   },
   main: {
     maxWidth: 760,

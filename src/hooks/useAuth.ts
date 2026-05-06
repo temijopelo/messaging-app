@@ -1,8 +1,4 @@
 // src/hooks/useAuth.ts
-//
-// Encapsulates all authentication state and side-effects.
-// Keeps App.tsx free of auth logic.
-
 import { useState, useCallback } from "react";
 import * as API from "../api/whisperbox";
 import {
@@ -11,6 +7,7 @@ import {
   hasStoredKeys,
   clearAllKeys,
   storePublicKey,
+  storeWrappedPrivateKey,
 } from "../crypto/keyManager";
 import type { User } from "../types";
 
@@ -28,28 +25,35 @@ interface UseAuthReturn {
   ) => Promise<boolean>;
   logout: () => void;
   clearError: () => void;
-  clearStatus: () => void;
 }
 
 function saveSession(user: User): void {
   sessionStorage.setItem("wb_user", JSON.stringify(user));
-  sessionStorage.setItem("wb_token", user.token);
-  sessionStorage.setItem("wb_user_id", user.userId);
-  sessionStorage.setItem("wb_username", user.username);
+  sessionStorage.setItem("token", user.token);
+}
+
+function parseApiError(e: any): string {
+  const d = e?.response?.data;
+  if (!d) return e?.message ?? "Unknown error";
+  if (typeof d === "string") return d;
+  if (Array.isArray(d.detail))
+    return d.detail
+      .map((x: any) => `${x.loc?.slice(-1)[0]}: ${x.msg}`)
+      .join("; ");
+  return d.detail ?? d.error ?? d.message ?? JSON.stringify(d);
 }
 
 export function useAuth(): UseAuthReturn {
   const [user, setUser] = useState<User | null>(() => {
-    const stored = sessionStorage.getItem("wb_user");
-    return stored ? (JSON.parse(stored) as User) : null;
+    const s = sessionStorage.getItem("wb_user");
+    return s ? JSON.parse(s) : null;
   });
   const [privateKey, setPrivateKey] = useState<CryptoKey | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
 
-  // ── Register ────────────────────────────────────────────────────────────
-
+  // ── Register ──────────────────────────────────────────────────────────────
   const register = useCallback(
     async (
       username: string,
@@ -58,19 +62,17 @@ export function useAuth(): UseAuthReturn {
     ): Promise<boolean> => {
       setLoading(true);
       setError("");
-      setStatus("Generating your encryption keys…");
-
+      setStatus("Generating encryption keys…");
       try {
-        // Generate temporary user ID for key storage (will be replaced by server's UUID)
-        const tempUserId = `temp-${username}`;
-
-        // 1. Generate RSA key pair and wrap with password
+        // Step 1: generate ONE key pair with a temp ID
+        // We don't know the real UUID yet — that comes from the server
+        const tempId = `temp-${username}`;
         const { publicKeyBase64, wrappedPrivateKey, pbkdf2Salt } =
-          await setupUserKeysWithPassword(tempUserId, password);
+          await setupUserKeysWithPassword(tempId, password);
 
         setStatus("Registering account…");
 
-        // 2. Register on server with public key, wrapped private key, and salt
+        // Step 2: register — send public key + wrapped private key to server
         const data = await API.register(
           username,
           displayName,
@@ -80,47 +82,31 @@ export function useAuth(): UseAuthReturn {
           pbkdf2Salt,
         );
 
-        // 3. Migrate keys from temp ID to actual user ID from server
-        const actualUserId = data.user_id;
+        // Step 3: migrate local storage from tempId → real server UUID
+        // DO NOT generate new keys — reuse the exact same key material
+        const userId: string = data.user.id;
+        const token: string = data.access_token;
 
-        // Re-store keys with actual user ID
-        const { wrappedPrivateKey: finalWrappedKey, pbkdf2Salt: finalSalt } =
-          await setupUserKeysWithPassword(actualUserId, password);
+        await storeWrappedPrivateKey(userId, wrappedPrivateKey, pbkdf2Salt);
+        await storePublicKey(userId, publicKeyBase64);
 
-        // Update server with correct user ID
-        await API.updatePublicKey(publicKeyBase64, finalWrappedKey, finalSalt);
-
-        // Store public key for quick access
-        await storePublicKey(actualUserId, publicKeyBase64);
-
-        // Load private key for current session
-        const loadedPrivateKey = await loadPrivateKeyForSession(
-          actualUserId,
-          password,
-        );
-        if (loadedPrivateKey) {
-          setPrivateKey(loadedPrivateKey);
-        }
+        // The private key is already cached under tempId in session memory;
+        // cache it again under the real userId
+        const pk = await loadPrivateKeyForSession(userId, password);
+        if (pk) setPrivateKey(pk);
 
         const newUser: User = {
-          userId: actualUserId,
-          username,
-          displayName: displayName,
-          token: data.token,
+          userId,
+          username: data.user.username,
+          displayName: data.user.display_name,
+          token,
         };
-
         saveSession(newUser);
         setUser(newUser);
         setStatus("");
         return true;
-      } catch (e: unknown) {
-        const err = e as {
-          response?: { data?: { error?: string } };
-          message?: string;
-        };
-        setError(
-          err.response?.data?.error ?? err.message ?? "Registration failed",
-        );
+      } catch (e: any) {
+        setError(parseApiError(e));
         return false;
       } finally {
         setLoading(false);
@@ -129,80 +115,72 @@ export function useAuth(): UseAuthReturn {
     [],
   );
 
-  // ── Login ────────────────────────────────────────────────────────────────
-
+  // ── Login ─────────────────────────────────────────────────────────────────
   const login = useCallback(
     async (username: string, password: string): Promise<boolean> => {
       setLoading(true);
       setError("");
       setStatus("Authenticating…");
-
       try {
-        // 1. Login to server
         const data = await API.login(username, password);
-        const userId = data.user_id;
+        const userId: string = data.user.id;
+        const token: string = data.access_token;
 
         setStatus("Loading encryption keys…");
 
-        // 2. Check if we have wrapped keys stored locally
-        const hasLocalKeys = await hasStoredKeys(userId);
+        let pk: CryptoKey | null = null;
 
-        let privateKeyLoaded: CryptoKey | null = null;
-
-        if (hasLocalKeys) {
-          // Try to load and unwrap private key from local storage
-          privateKeyLoaded = await loadPrivateKeyForSession(userId, password);
-
-          if (!privateKeyLoaded) {
-            // Password might be incorrect or keys corrupted
-            setError("Failed to decrypt keys. Please check your password.");
+        if (await hasStoredKeys(userId)) {
+          // This device already has the wrapped key — just unwrap it
+          pk = await loadPrivateKeyForSession(userId, password);
+          if (!pk) {
+            setError("Could not decrypt local keys — check your password.");
+            return false;
+          }
+        } else if (data.user.wrapped_private_key && data.user.pbkdf2_salt) {
+          // New device: server returned the wrapped key — store & unwrap locally
+          setStatus("Restoring keys from server…");
+          await storeWrappedPrivateKey(
+            userId,
+            data.user.wrapped_private_key,
+            data.user.pbkdf2_salt,
+          );
+          await storePublicKey(userId, data.user.public_key);
+          pk = await loadPrivateKeyForSession(userId, password);
+          if (!pk) {
+            setError(
+              "Could not decrypt server-stored keys — check your password.",
+            );
             return false;
           }
         } else {
-          // This is a new device - we need to request wrapped keys from server
-          setStatus(
-            "New device detected. Retrieving encrypted keys from server…",
-          );
-
-          // TODO: Fetch wrapped private key from server if API provides it
-          // For now, we'll need to generate new keys and update server
+          // Fallback: generate a fresh key pair and update the server
           setStatus("Generating new key pair for this device…");
-
           const { publicKeyBase64, wrappedPrivateKey, pbkdf2Salt } =
             await setupUserKeysWithPassword(userId, password);
-
-          // Update server with new wrapped keys for this device
           await API.updatePublicKey(
             publicKeyBase64,
             wrappedPrivateKey,
             pbkdf2Salt,
           );
-
           await storePublicKey(userId, publicKeyBase64);
-          privateKeyLoaded = await loadPrivateKeyForSession(userId, password);
+          pk = await loadPrivateKeyForSession(userId, password);
         }
 
-        if (privateKeyLoaded) {
-          setPrivateKey(privateKeyLoaded);
-        }
+        if (pk) setPrivateKey(pk);
 
-        const loggedInUser: User = {
-          userId: userId,
-          username: data.username,
-          displayName: data.display_name,
-          token: data.token,
+        const loggedIn: User = {
+          userId,
+          username: data.user.username,
+          displayName: data.user.display_name,
+          token,
         };
-
-        saveSession(loggedInUser);
-        setUser(loggedInUser);
+        saveSession(loggedIn);
+        setUser(loggedIn);
         setStatus("");
         return true;
-      } catch (e: unknown) {
-        const err = e as {
-          response?: { data?: { error?: string } };
-          message?: string;
-        };
-        setError(err.response?.data?.error ?? err.message ?? "Login failed");
+      } catch (e: any) {
+        setError(parseApiError(e));
         return false;
       } finally {
         setLoading(false);
@@ -211,24 +189,17 @@ export function useAuth(): UseAuthReturn {
     [],
   );
 
-  // ── Logout ───────────────────────────────────────────────────────────────
-
+  // ── Logout ────────────────────────────────────────────────────────────────
   const logout = useCallback(() => {
-    // Clear all stored keys from IndexedDB and cache
     clearAllKeys();
-    // Clear session storage
     sessionStorage.clear();
-    // Reset state
     setUser(null);
     setPrivateKey(null);
     setError("");
     setStatus("");
   }, []);
 
-  // ── Clear Error and Status ───────────────────────────────────────────────
-
   const clearError = useCallback(() => setError(""), []);
-  const clearStatus = useCallback(() => setStatus(""), []);
 
   return {
     user,
@@ -240,6 +211,5 @@ export function useAuth(): UseAuthReturn {
     register,
     logout,
     clearError,
-    clearStatus,
   };
 }

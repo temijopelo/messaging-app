@@ -9,6 +9,7 @@ import { getPrivateKey } from "../crypto/keyManager";
 import { decryptMessage } from "../crypto/messageEncryption";
 import type { Message, User } from "../types";
 import type { EncryptedPayload } from "../crypto/messageEncryption";
+import type { ApiMessage } from "../api/whisperbox";
 
 interface InboxProps {
   user: User;
@@ -23,25 +24,39 @@ export default function Inbox({ user }: InboxProps) {
     setLoading(true);
     setError("");
     try {
-      const raw = await API.getMessages();
+      const conversations = await API.getConversations();
       const privateKey = await getPrivateKey(user.userId);
 
+      const allMessages = await Promise.all(
+        conversations.map((conv) => API.getConversationMessages(conv.user_id)),
+      );
+      const raw: API.ApiMessage[] = allMessages.flat();
+
       const decrypted = await Promise.all(
-        raw.map(async (msg: Message): Promise<Message> => {
-          // Sent messages: show as "[sent]" — we didn't encrypt for ourselves
-          if (msg.sender === user.username || !privateKey) {
-            return { ...msg, decrypted: "[sent]" };
+        raw.map(async (msg: API.ApiMessage): Promise<Message> => {
+          const normalized: Message = {
+            id: msg.id,
+            sender: msg.from,
+            recipient: msg.to,
+            ciphertext: msg.payload.ciphertext,
+            encrypted_key: msg.payload.encryptedKey,
+            iv: msg.payload.iv,
+            created_at: msg.created_at,
+          };
+
+          if (normalized.sender === user.username || !privateKey) {
+            return { ...normalized, decrypted: "[sent]" };
           }
           try {
             const payload: EncryptedPayload = {
-              ciphertext: msg.ciphertext,
-              encryptedKey: msg.encrypted_key,
-              iv: msg.iv,
+              ciphertext: normalized.ciphertext,
+              encryptedKey: normalized.encrypted_key,
+              iv: normalized.iv,
             };
             const text = await decryptMessage(payload, privateKey);
-            return { ...msg, decrypted: text };
+            return { ...normalized, decrypted: text };
           } catch {
-            return { ...msg, decryptError: true };
+            return { ...normalized, decryptError: true };
           }
         }),
       );
@@ -53,7 +68,6 @@ export default function Inbox({ user }: InboxProps) {
       setLoading(false);
     }
   }, [user.username, user.userId]);
-
   // Load on mount
   useEffect(() => {
     void loadMessages();

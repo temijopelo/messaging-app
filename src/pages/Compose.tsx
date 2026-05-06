@@ -43,23 +43,33 @@ export default function Compose({
     setError("");
 
     try {
-      // 1. Fetch recipient's public key
+      // 1. Resolve recipient username → UUID + public key
       setSendStatus("fetching-key");
-      const pubKeyB64 = await API.getUserPublicKey(recipient.trim());
-      const recipientPubKey = await importPublicKey(pubKeyB64);
+      const recipientProfile = await API.getUserByUsername(recipient.trim());
+      const recipientPubKeyB64 = await API.getUserPublicKey(
+        recipientProfile.id,
+      );
+      const recipientPubKey = await importPublicKey(recipientPubKeyB64);
 
-      // 2. Encrypt in browser — server never sees plaintext
+      // 2. Also get sender's own public key for encryptedKeyForSelf
+      const senderPubKeyB64 = await API.getUserPublicKey(_user.userId); // user comes from props
+      const senderPubKey = await importPublicKey(senderPubKeyB64);
+
+      // 3. Encrypt message for recipient
       setSendStatus("encrypting");
       const payload = await encryptMessage(message, recipientPubKey);
 
-      // 3. Post encrypted blob
+      // 4. Also encrypt the same AES key for self (re-encrypt message for self)
+      const payloadForSelf = await encryptMessage(message, senderPubKey);
+
+      // 5. Post encrypted blob with correct recipient UUID
       setSendStatus("sending");
       await API.sendMessage(
-        recipient.trim(),
+        recipientProfile.id, // ← UUID, not username
         payload.ciphertext,
         payload.iv,
         payload.encryptedKey,
-        payload.encryptedKey,
+        payloadForSelf.encryptedKey, // ← encryptedKeyForSelf
       );
 
       setSendStatus("done");
@@ -75,7 +85,6 @@ export default function Compose({
       setSendStatus("idle");
     }
   }
-
   return (
     <div style={styles.wrap}>
       <div style={shared.card}>
