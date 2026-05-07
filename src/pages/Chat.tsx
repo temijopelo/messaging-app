@@ -351,10 +351,7 @@ export default function Chat({
   );
 
   // WebSocket connection for real-time delivery
-  const { status: wsStatus } = useWebSocket({
-    token: user.token,
-    onMessage: handleIncomingMessage,
-  });
+  useWebSocket({ token: user.token, onMessage: handleIncomingMessage });
 
   // Fallback: Poll for new messages if selected (in case WebSocket fails)
   // This ensures messages appear within 2-3 seconds even without WebSocket
@@ -458,11 +455,7 @@ export default function Chat({
     [extraPeers, peerUsernameById],
   );
 
-  const getPeerDisplayName = useCallback(
-    (peerId: string): string | undefined =>
-      extraPeers.find((peer) => peer.id === peerId)?.display_name,
-    [extraPeers],
-  );
+  // (display name lookup available via `extraPeers`)
 
   const messageMatchesPeer = useCallback(
     (message: Message, peerId: string): boolean => {
