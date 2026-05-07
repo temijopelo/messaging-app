@@ -1,13 +1,16 @@
 // src/hooks/useAuth.ts
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import * as API from "../api/whisperbox";
 import {
   setupUserKeysWithPassword,
   loadPrivateKeyForSession,
+  loadSessionPrivateKey,
   hasStoredKeys,
   clearAllKeys,
+  clearSessionPrivateKey,
   storePublicKey,
   storeWrappedPrivateKey,
+  storeSessionPrivateKey,
 } from "../crypto/keyManager";
 import type { User } from "../types";
 
@@ -28,8 +31,20 @@ interface UseAuthReturn {
 }
 
 function saveSession(user: User): void {
+  localStorage.setItem("wb_user", JSON.stringify(user));
+  localStorage.setItem("token", user.token);
   sessionStorage.setItem("wb_user", JSON.stringify(user));
   sessionStorage.setItem("token", user.token);
+}
+
+function saveRefreshToken(refreshToken: string): void {
+  localStorage.setItem("refresh_token", refreshToken);
+}
+
+function loadSavedUser(): User | null {
+  const stored =
+    localStorage.getItem("wb_user") ?? sessionStorage.getItem("wb_user");
+  return stored ? (JSON.parse(stored) as User) : null;
 }
 
 function parseApiError(e: any): string {
@@ -44,10 +59,7 @@ function parseApiError(e: any): string {
 }
 
 export function useAuth(): UseAuthReturn {
-  const [user, setUser] = useState<User | null>(() => {
-    const s = sessionStorage.getItem("wb_user");
-    return s ? JSON.parse(s) : null;
-  });
+  const [user, setUser] = useState<User | null>(() => loadSavedUser());
   const [privateKey, setPrivateKey] = useState<CryptoKey | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -86,6 +98,7 @@ export function useAuth(): UseAuthReturn {
         // DO NOT generate new keys — reuse the exact same key material
         const userId: string = data.user.id;
         const token: string = data.access_token;
+        saveRefreshToken(data.refresh_token);
 
         await storeWrappedPrivateKey(userId, wrappedPrivateKey, pbkdf2Salt);
         await storePublicKey(userId, publicKeyBase64);
@@ -93,7 +106,10 @@ export function useAuth(): UseAuthReturn {
         // The private key is already cached under tempId in session memory;
         // cache it again under the real userId
         const pk = await loadPrivateKeyForSession(userId, password);
-        if (pk) setPrivateKey(pk);
+        if (pk) {
+          setPrivateKey(pk);
+          await storeSessionPrivateKey(userId, pk);
+        }
 
         const newUser: User = {
           userId,
@@ -125,6 +141,7 @@ export function useAuth(): UseAuthReturn {
         const data = await API.login(username, password);
         const userId: string = data.user.id;
         const token: string = data.access_token;
+        saveRefreshToken(data.refresh_token);
 
         setStatus("Loading encryption keys…");
 
@@ -167,7 +184,10 @@ export function useAuth(): UseAuthReturn {
           pk = await loadPrivateKeyForSession(userId, password);
         }
 
-        if (pk) setPrivateKey(pk);
+        if (pk) {
+          setPrivateKey(pk);
+          await storeSessionPrivateKey(userId, pk);
+        }
 
         const loggedIn: User = {
           userId,
@@ -191,12 +211,44 @@ export function useAuth(): UseAuthReturn {
 
   // ── Logout ────────────────────────────────────────────────────────────────
   const logout = useCallback(() => {
+    if (user?.userId) clearSessionPrivateKey(user.userId);
     clearAllKeys();
     sessionStorage.clear();
+    localStorage.removeItem("wb_user");
+    localStorage.removeItem("token");
+    localStorage.removeItem("refresh_token");
     setUser(null);
     setPrivateKey(null);
     setError("");
     setStatus("");
+  }, [user?.userId]);
+
+  // Restore a fresh access token if the app reloads and we still have a refresh token.
+  useEffect(() => {
+    const currentUser = loadSavedUser();
+    const refreshToken = localStorage.getItem("refresh_token");
+
+    if (!currentUser || !refreshToken) return;
+
+    void (async () => {
+      try {
+        const existingKey = await loadSessionPrivateKey(currentUser.userId);
+        if (existingKey) {
+          setPrivateKey(existingKey);
+        }
+
+        const refreshed = await API.refreshAccessToken(refreshToken);
+        const renewedUser: User = {
+          ...currentUser,
+          token: refreshed.access_token,
+        };
+        saveSession(renewedUser);
+        saveRefreshToken(refreshed.refresh_token);
+        setUser(renewedUser);
+      } catch {
+        // Keep the existing session if refresh fails; user can log in again.
+      }
+    })();
   }, []);
 
   const clearError = useCallback(() => setError(""), []);

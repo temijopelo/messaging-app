@@ -1,12 +1,12 @@
 // src/hooks/useRouter.ts
 import { useState, useCallback } from "react";
 
-export type View = "login" | "register" | "inbox" | "compose";
+export type View = "login" | "register" | "dashboard" | "chat";
 
-const AUTH_ROUTES: View[] = ["inbox", "compose"];
+const AUTH_ROUTES: View[] = ["dashboard", "chat"];
 
 export function getDefaultView(isAuthenticated: boolean): View {
-  return isAuthenticated ? "inbox" : "login";
+  return isAuthenticated ? "dashboard" : "login";
 }
 
 export function isAuthRoute(view: View): boolean {

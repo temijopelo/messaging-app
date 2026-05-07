@@ -7,7 +7,8 @@ const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-  const token = sessionStorage.getItem("token");
+  const token =
+    localStorage.getItem("token") ?? sessionStorage.getItem("token");
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
@@ -42,10 +43,14 @@ export interface MessagePayload {
 
 export interface ApiMessage {
   id: string;
-  from: string;
-  to: string;
+  from_user_id: string;
+  to_user_id: string;
   payload: MessagePayload;
   created_at: string;
+  delivered?: boolean;
+  // legacy / alternate keys from older responses
+  from?: string;
+  to?: string;
 }
 
 export interface Conversation {
@@ -53,6 +58,13 @@ export interface Conversation {
   participants: string[];
   last_message?: string;
   last_message_time?: string;
+}
+
+export interface ConversationSummary {
+  user_id: string;
+  display_name: string;
+  username: string;
+  last_message_at: string | null;
 }
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
@@ -84,6 +96,13 @@ export async function login(
   return res.data;
 }
 
+export async function refreshAccessToken(
+  refreshToken: string,
+): Promise<AuthResponse> {
+  const res = await api.post("/auth/refresh", { refresh_token: refreshToken });
+  return res.data;
+}
+
 // ─── Users ────────────────────────────────────────────────────────────────────
 
 export async function getUserPublicKey(userId: string): Promise<string> {
@@ -96,6 +115,12 @@ export async function getUserByUsername(
 ): Promise<UserProfile> {
   const res = await api.get(`/users/${username}`);
   return res.data;
+}
+
+export async function searchUsers(query: string): Promise<UserProfile[]> {
+  const res = await api.get(`/users/search`, { params: { q: query } });
+  // API may return array directly or { users: [...] }
+  return Array.isArray(res.data) ? res.data : (res.data.users ?? []);
 }
 
 export async function updatePublicKey(
@@ -133,15 +158,14 @@ export interface ConversationSummary {
   username: string;
   last_message_at: string | null;
 }
-
 export async function getConversations(): Promise<ConversationSummary[]> {
   const res = await api.get("/conversations");
-  return res.data;
+  return Array.isArray(res.data) ? res.data : (res.data.conversations ?? []);
 }
 
 export async function getConversationMessages(
   userId: string,
 ): Promise<ApiMessage[]> {
   const res = await api.get(`/conversations/${userId}/messages`);
-  return res.data;
+  return Array.isArray(res.data) ? res.data : (res.data.messages ?? []);
 }

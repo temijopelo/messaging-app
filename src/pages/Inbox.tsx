@@ -9,7 +9,6 @@ import { getPrivateKey } from "../crypto/keyManager";
 import { decryptMessage } from "../crypto/messageEncryption";
 import type { Message, User } from "../types";
 import type { EncryptedPayload } from "../crypto/messageEncryption";
-import type { ApiMessage } from "../api/whisperbox";
 
 interface InboxProps {
   user: User;
@@ -25,7 +24,15 @@ export default function Inbox({ user }: InboxProps) {
     setError("");
     try {
       const conversations = await API.getConversations();
-      const privateKey = await getPrivateKey(user.userId);
+      const privateKey: CryptoKey | null =
+        (await getPrivateKey(user.userId).catch(() => null)) ?? null;
+
+      const usernameById = new Map<string, string>(
+        conversations.map((conversation) => [
+          conversation.user_id,
+          conversation.username,
+        ]),
+      );
 
       const allMessages = await Promise.all(
         conversations.map((conv) => API.getConversationMessages(conv.user_id)),
@@ -34,10 +41,20 @@ export default function Inbox({ user }: InboxProps) {
 
       const decrypted = await Promise.all(
         raw.map(async (msg: API.ApiMessage): Promise<Message> => {
+          const fromUserId = msg.from_user_id ?? msg.from ?? "";
+          const toUserId = msg.to_user_id ?? msg.to ?? "";
           const normalized: Message = {
             id: msg.id,
-            sender: msg.from,
-            recipient: msg.to,
+            fromUserId,
+            toUserId,
+            sender:
+              fromUserId === user.userId
+                ? user.username
+                : (usernameById.get(fromUserId) ?? fromUserId.substring(0, 8)),
+            recipient:
+              toUserId === user.userId
+                ? user.username
+                : (usernameById.get(toUserId) ?? toUserId.substring(0, 8)),
             ciphertext: msg.payload.ciphertext,
             encrypted_key: msg.payload.encryptedKey,
             iv: msg.payload.iv,
@@ -51,9 +68,14 @@ export default function Inbox({ user }: InboxProps) {
             const payload: EncryptedPayload = {
               ciphertext: normalized.ciphertext,
               encryptedKey: normalized.encrypted_key,
+              encryptedKeyForSelf: msg.payload.encryptedKeyForSelf,
               iv: normalized.iv,
             };
-            const text = await decryptMessage(payload, privateKey);
+            const text = await decryptMessage(
+              payload,
+              privateKey,
+              fromUserId === user.userId,
+            );
             return { ...normalized, decrypted: text };
           } catch {
             return { ...normalized, decryptError: true };

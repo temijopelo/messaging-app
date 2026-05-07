@@ -1,8 +1,6 @@
 // src/pages/Login.tsx
 
 import { useState } from "react";
-import type { CSSProperties } from "react";
-import { colors, shared } from "../styles";
 
 interface LoginProps {
   onSubmit: (username: string, password: string) => void;
@@ -16,87 +14,53 @@ export default function Login({ onSubmit, onSwitch, loading }: LoginProps) {
   const canSubmit = !loading && !!username && !!password;
 
   return (
-    <div style={styles.wrap}>
-      <div style={shared.card}>
-        <div style={styles.icon}>🔐</div>
-        <h2 style={styles.title}>Welcome back</h2>
-        <p style={styles.sub}>Sign in to your encrypted inbox</p>
+    <div className="auth-container">
+      <div className="auth-card">
+        <div className="auth-icon">🔐</div>
+        <h2 className="auth-title">Welcome back</h2>
+        <p className="auth-subtitle">Sign in to your encrypted inbox</p>
 
-        <input
-          style={shared.input}
-          placeholder="Username"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          autoComplete="username"
-          disabled={loading}
-        />
-        <input
-          style={shared.input}
-          type="password"
-          placeholder="Password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          autoComplete="current-password"
-          disabled={loading}
-          onKeyDown={(e) =>
-            e.key === "Enter" && canSubmit && onSubmit(username, password)
-          }
-        />
-
-        <button
-          style={{ ...shared.primaryBtn, opacity: canSubmit ? 1 : 0.55 }}
-          onClick={() => onSubmit(username, password)}
-          disabled={!canSubmit}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (canSubmit) onSubmit(username, password);
+          }}
+          className="auth-form"
         >
-          {loading ? "Signing in…" : "Sign in"}
-        </button>
+          <input
+            className="auth-input"
+            placeholder="Username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            autoComplete="username"
+            disabled={loading}
+          />
+          <input
+            className="auth-input"
+            type="password"
+            placeholder="Password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            disabled={loading}
+          />
 
-        <p style={styles.switchText}>
+          <button
+            type="submit"
+            disabled={!canSubmit}
+            className="auth-btn auth-btn-primary"
+          >
+            {loading ? "Signing in…" : "Sign in"}
+          </button>
+        </form>
+
+        <p className="auth-switch-text">
           Don't have an account?{" "}
-          <span style={styles.link} onClick={onSwitch} role="button">
+          <button onClick={onSwitch} className="auth-switch-link">
             Register
-          </span>
+          </button>
         </p>
       </div>
     </div>
   );
 }
-
-const styles: Record<string, CSSProperties> = {
-  wrap: {
-    display: "flex",
-    justifyContent: "center",
-    paddingTop: 40,
-  },
-  icon: {
-    fontSize: 40,
-    textAlign: "center",
-    marginBottom: 16,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: 600,
-    textAlign: "center",
-    margin: "0 0 8px",
-    letterSpacing: "-0.02em",
-    color: colors.text,
-  },
-  sub: {
-    fontSize: 13,
-    color: colors.textDim,
-    textAlign: "center",
-    margin: "0 0 24px",
-    lineHeight: 1.5,
-  },
-  switchText: {
-    fontSize: 13,
-    color: colors.textDim,
-    textAlign: "center",
-    marginTop: 16,
-  },
-  link: {
-    color: colors.green,
-    cursor: "pointer",
-    textDecoration: "underline",
-  },
-};

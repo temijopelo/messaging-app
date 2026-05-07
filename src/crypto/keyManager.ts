@@ -9,6 +9,10 @@ export interface WrappedKeyData {
   pbkdf2Salt: string;
 }
 
+interface SessionPrivateKeyData {
+  jwk: JsonWebKey;
+}
+
 // ─── IndexedDB helpers ────────────────────────────────────────────────────────
 
 function openDB(): Promise<IDBDatabase> {
@@ -71,6 +75,10 @@ function fromBase64(base64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
+function sessionPrivateKeyStorageKey(userId: string): string {
+  return `session-private-key-${userId}`;
+}
+
 // ─── Key derivation ───────────────────────────────────────────────────────────
 
 // Derives AES-GCM-256 key from password+salt via PBKDF2.
@@ -79,7 +87,7 @@ function fromBase64(base64: string): ArrayBuffer {
 // The server stores the blob verbatim so the internal format doesn't matter.
 async function deriveKeyFromPassword(
   password: string,
-  salt: ArrayBuffer,
+  salt: BufferSource,
   usages: KeyUsage[],
 ): Promise<CryptoKey> {
   const passwordKey = await crypto.subtle.importKey(
@@ -128,6 +136,22 @@ export async function importPublicKey(base64: string): Promise<CryptoKey> {
     { name: "RSA-OAEP", hash: "SHA-256" },
     false,
     ["encrypt"],
+  );
+}
+
+export async function exportPrivateKey(
+  privateKey: CryptoKey,
+): Promise<JsonWebKey> {
+  return crypto.subtle.exportKey("jwk", privateKey);
+}
+
+export async function importPrivateKey(jwk: JsonWebKey): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    "jwk",
+    jwk,
+    { name: "RSA-OAEP", hash: "SHA-256" },
+    true,
+    ["decrypt"],
   );
 }
 
@@ -304,4 +328,35 @@ export async function loadPrivateKeyForSession(
   } catch {
     return null;
   }
+}
+
+export async function storeSessionPrivateKey(
+  userId: string,
+  privateKey: CryptoKey,
+): Promise<void> {
+  const jwk = await exportPrivateKey(privateKey);
+  sessionStorage.setItem(
+    sessionPrivateKeyStorageKey(userId),
+    JSON.stringify({ jwk }),
+  );
+}
+
+export async function loadSessionPrivateKey(
+  userId: string,
+): Promise<CryptoKey | null> {
+  const stored = sessionStorage.getItem(sessionPrivateKeyStorageKey(userId));
+  if (!stored) return null;
+
+  try {
+    const parsed = JSON.parse(stored) as SessionPrivateKeyData;
+    const key = await importPrivateKey(parsed.jwk);
+    cacheSessionPrivateKey(userId, key);
+    return key;
+  } catch {
+    return null;
+  }
+}
+
+export function clearSessionPrivateKey(userId: string): void {
+  sessionStorage.removeItem(sessionPrivateKeyStorageKey(userId));
 }

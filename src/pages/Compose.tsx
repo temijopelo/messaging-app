@@ -31,7 +31,7 @@ export default function Compose({
   const canSubmit = !loading && !!recipient.trim() && !!message.trim();
 
   const statusLabel: Record<SendStatus, string> = {
-    idle: "🔒 Send encrypted",
+    idle: "Send encrypted",
     "fetching-key": "Fetching public key…",
     encrypting: "Encrypting…",
     sending: "Sending…",
@@ -57,10 +57,18 @@ export default function Compose({
 
       // 3. Encrypt message for recipient
       setSendStatus("encrypting");
-      const payload = await encryptMessage(message, recipientPubKey);
+      const payload = await encryptMessage(
+        message,
+        recipientPubKey as CryptoKey,
+        senderPubKey as CryptoKey,
+      );
 
       // 4. Also encrypt the same AES key for self (re-encrypt message for self)
-      const payloadForSelf = await encryptMessage(message, senderPubKey);
+      const payloadForSelf = await encryptMessage(
+        message,
+        senderPubKey as CryptoKey,
+        senderPubKey as CryptoKey,
+      );
 
       // 5. Post encrypted blob with correct recipient UUID
       setSendStatus("sending");

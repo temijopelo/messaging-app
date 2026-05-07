@@ -9,9 +9,13 @@ export interface User {
 
 export interface Message {
   id: string;
+  fromUserId: string; // UUID
+  toUserId: string; // UUID
   sender: string;
   recipient: string;
   ciphertext: string;
+  text?: string;
+
   encrypted_key: string;
   iv: string;
   created_at: string;
@@ -23,6 +27,7 @@ export interface Message {
   to?: string;
   fromUsername?: string;
   toUsername?: string;
+  pending?: boolean; // optimistic send
   payload?: {
     ciphertext: string;
     iv: string;
@@ -43,9 +48,23 @@ export interface Conversation {
   };
 }
 
+export interface ConversationSummary {
+  user_id: string;
+  username: string;
+  display_name: string;
+  last_message_at: string | null;
+}
+
 export interface EncryptedMessagePayload {
   ciphertext: string;
   iv: string;
   encryptedKey: string; // For recipient
   encryptedKeyForSelf: string; // For sender's own reading
+}
+
+export interface SearchUser {
+  id: string;
+  username: string;
+  display_name: string;
+  public_key: string;
 }
